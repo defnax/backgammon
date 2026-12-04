@@ -21,14 +21,25 @@
 #pragma once
 
 #include <QDialog>
+#include <QHash>
+#include <QTimer>
+
+#include <retroshare/rsgxsifacetypes.h>
+
+#include "services/BackgammonDebug.h"
 
 namespace Ui { class BackgammonTrafficDialog; }
 
-class QTimer;
+class QTreeWidgetItem;
 
-// Settings → Backgammon → Debug → "View traffic…": the GXS tunnels of the
-// Backgammon matches with their traffic, refreshed every 2 seconds while the
-// dialog is shown. Works without logging.
+// Backgammon settings -> Debug -> "Debug window…" (layout in the .ui):
+//   Traffic  – every log line of the plugin (packets in and out, tunnel
+//              requests, status changes, reconnections, closes, invitations,
+//              games), kept in memory by services/BackgammonDebug.h whether
+//              or not the log files are on. Filter, area, only problems,
+//              pause, copy, clear.
+//   Tunnels  – the GXS tunnels of the matches and what each is used for.
+// Works without logging.
 class BackgammonTrafficDialog : public QDialog
 {
     Q_OBJECT
@@ -42,9 +53,21 @@ protected:
     void hideEvent(QHideEvent *event) override;
 
 private:
-    void refresh();
-    void copyTable();
+    void pollEvents();
+    void addEvent(const BackgammonDebug::Event &event);
+    void applyFilter(QTreeWidgetItem *item) const;
+    void applyFilterAll();
+    void refreshTunnels();
+    void refreshSummary();
+    void copyAll();
+    QString peerText(const QString &hexId);
+    QString peerText(const RsGxsId &id);
 
     Ui::BackgammonTrafficDialog *ui;
-    QTimer *m_timer;
+    QTimer m_poll;       // new log lines
+    QTimer m_refresh;    // tunnels
+    uint64_t m_lastEventId = 0;
+    int m_in = 0, m_out = 0, m_problems = 0;
+    QHash<QString, QString> m_names;          // gxs id -> "name (id)", once known
+    QHash<QString, QString> m_tunnelPeers;    // tunnel id -> peer gxs id
 };

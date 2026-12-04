@@ -23,40 +23,183 @@
 
 #include "services/BackgammonService.h"
 
-#include "gui/gxs/GxsIdDetails.h"
-#include "gui/gxs/GxsIdTreeWidgetItem.h"
 #include "util/misc.h"
+
+#include <retroshare/rsidentity.h>
 
 #include <QApplication>
 #include <QClipboard>
+#include <QDateTime>
 #include <QHeaderView>
+#include <QRegularExpression>
 #include <QScrollBar>
-#include <QSet>
-#include <QTimer>
 
 namespace {
-enum Column {
-    ColumnTunnel, ColumnLocal, ColumnRemote, ColumnStatus, ColumnUse, ColumnSent, ColumnReceived,
-    ColumnPacketsSent, ColumnPacketsReceived, ColumnPending, ColumnSide, ColumnCount
+constexpr int MaxRows = 5000;
+constexpr int PollMs = 300;
+constexpr int RefreshMs = 1000;
+const int ProblemRole = Qt::UserRole + 1;
+const int AreaRole = Qt::UserRole + 2;
+
+enum TrafficColumn { ColTime, ColWhat, ColArea, ColPeer, ColTunnel, ColMessage, ColBytes, ColNote };
+enum TunnelColumn {
+    TunTunnel, TunPeer, TunOwn, TunSide, TunStatus, TunUse, TunPending, TunBytesOut, TunBytesIn,
+    TunPacketsOut, TunPacketsIn, TunColumnCount
 };
-constexpr int RefreshMs = 2000;
+
+enum Kind { In, Out, Drop, Status, Note };
+
+// One log line split into the columns of the Traffic tab. Tunnel lines look
+// like "SEND tunnel=... to=... type=turn bytes=64 ok=1 match=..." (see
+// services/BackgammonDebug.h); other lines go to the Note column as they are.
+struct ParsedLine
+{
+    Kind kind = Note;
+    QString peer;      // full gxs id
+    QString tunnel;    // full tunnel id
+    QString message;
+    int bytes = 0;
+    QString note;
+    bool problem = false;
+};
+
+ParsedLine parseLine(const QString &text)
+{
+    static const QRegularExpression field(QStringLiteral("\\b(tunnel|to|from|peer|type|bytes)=(\\S+)"));
+    static const QRegularExpression problem(QStringLiteral(
+        "\\bok=0\\b|FAILED|DROPPED|REMOTELY_CLOSED|TUNNEL_DN|LINKDOWN|GIVEUP|did not come|"
+        "refused|given up|could not be sent|not legal"));
+    ParsedLine line;
+    const QString verb = text.section(QLatin1Char(' '), 0, 0);
+    QString from, to, other;
+    QString rest = text;
+    QRegularExpressionMatchIterator it = field.globalMatch(text);
+    while (it.hasNext()) {
+        const QRegularExpressionMatch m = it.next();
+        const QString key = m.captured(1), value = m.captured(2);
+        if (key == QLatin1String("tunnel") && line.tunnel.isEmpty())
+            line.tunnel = value;
+        else if (key == QLatin1String("from"))
+            from = value;
+        else if (key == QLatin1String("to"))
+            to = value;
+        else if (key == QLatin1String("peer") && other.isEmpty())
+            other = value;
+        else if (key == QLatin1String("type"))
+            line.message = value;
+        else if (key == QLatin1String("bytes"))
+            line.bytes = value.toInt();
+        else
+            continue;
+        rest.replace(m.captured(0), QString());
+    }
+    if (verb == QLatin1String("SEND"))
+        line.kind = Out;
+    else if (verb == QLatin1String("RECV"))
+        line.kind = In;
+    else if (verb == QLatin1String("STATUS"))
+        line.kind = Status;
+    line.problem = problem.match(text).hasMatch();
+    if (text.contains(QLatin1String("DROPPED")))
+        line.kind = Drop;
+    // The other side: who gets what we send, who sent what we get.
+    line.peer = line.kind == Out ? (to.isEmpty() ? other : to)
+                                 : (!from.isEmpty() ? from : (!other.isEmpty() ? other : to));
+    const bool tunnelVerb = verb.size() > 1 && verb == verb.toUpper();
+    if (line.message.isEmpty() && tunnelVerb)
+        line.message = verb;
+    if (tunnelVerb)
+        rest.remove(0, verb.size());
+    line.note = rest.simplified();
+    return line;
+}
+
+QString kindText(Kind kind)
+{
+    switch (kind) {
+    case In:     return BackgammonTrafficDialog::tr("In");
+    case Out:    return BackgammonTrafficDialog::tr("Out");
+    case Drop:   return BackgammonTrafficDialog::tr("Dropped");
+    case Status: return BackgammonTrafficDialog::tr("Tunnel");
+    case Note:   return BackgammonTrafficDialog::tr("Note");
+    }
+    return QString();
+}
+
+QString statusText(uint32_t status)
+{
+    switch (status) {
+    case RsGxsTunnelService::RS_GXS_TUNNEL_STATUS_UNKNOWN:         return BackgammonTrafficDialog::tr("Unknown");
+    case RsGxsTunnelService::RS_GXS_TUNNEL_STATUS_TUNNEL_DN:       return BackgammonTrafficDialog::tr("Down – looking for a route");
+    case RsGxsTunnelService::RS_GXS_TUNNEL_STATUS_CAN_TALK:        return BackgammonTrafficDialog::tr("Can talk");
+    case RsGxsTunnelService::RS_GXS_TUNNEL_STATUS_REMOTELY_CLOSED: return BackgammonTrafficDialog::tr("Remotely closed");
+    }
+    return BackgammonTrafficDialog::tr("Unknown (%1)").arg(status);
+}
+
+QString shortId(const QString &id)
+{
+    return id.left(8);
+}
+
+QString hexId(const RsGxsTunnelId &id)
+{
+    return QString::fromStdString(id.toStdString());
+}
+
+const QColor ProblemColour(200, 40, 40);
+const QColor InColour(20, 120, 40);
+const QColor OutColour(30, 80, 170);
+const QColor StatusColour(150, 100, 0);
 }
 
 BackgammonTrafficDialog::BackgammonTrafficDialog(QWidget *parent)
     : QDialog(parent),
-      ui(new Ui::BackgammonTrafficDialog),
-      m_timer(new QTimer(this))
+      ui(new Ui::BackgammonTrafficDialog)
 {
     ui->setupUi(this);
     setAttribute(Qt::WA_DeleteOnClose);
-    ui->trafficTree->header()->setStretchLastSection(false);
-    for (int column = 0; column < ColumnCount; ++column)
-        ui->trafficTree->setColumnWidth(column, column <= ColumnRemote ? 170 : 105);
-    ui->trafficTree->setColumnWidth(ColumnUse, 160);
+    setWindowFlags(windowFlags() | Qt::Window | Qt::WindowMinMaxButtonsHint);
+    ui->trafficTree->header()->setStretchLastSection(true);
+    ui->tunnelsTree->header()->setStretchLastSection(true);
 
-    connect(m_timer, &QTimer::timeout, this, &BackgammonTrafficDialog::refresh);
-    connect(ui->copyButton, &QPushButton::clicked, this, &BackgammonTrafficDialog::copyTable);
-    connect(ui->closeButton, &QPushButton::clicked, this, &QDialog::close);
+    ui->areaCombo->addItem(tr("All areas"), -1);
+    ui->areaCombo->addItem(tr("tunnel"), int(BackgammonDebug::Tunnel));
+    ui->areaCombo->addItem(tr("game"), int(BackgammonDebug::Game));
+
+    refreshTunnels();   // knows the peers of the tunnels for the first lines
+    pollEvents();
+    for (int column = 0; column < ColNote; ++column)
+        ui->trafficTree->resizeColumnToContents(column);
+    ui->trafficTree->scrollToBottom();
+
+    // Lines are written from RetroShare's threads too: poll the shared buffer.
+    m_poll.setInterval(PollMs);
+    connect(&m_poll, &QTimer::timeout, this, [this] {
+        if (!ui->pauseCheck->isChecked())
+            pollEvents();
+    });
+    m_refresh.setInterval(RefreshMs);
+    connect(&m_refresh, &QTimer::timeout, this, [this] {
+        if (ui->tabs->currentWidget() == ui->tunnelsTab)
+            refreshTunnels();
+    });
+    connect(ui->tabs, &QTabWidget::currentChanged, this, [this] {
+        if (ui->tabs->currentWidget() == ui->tunnelsTab)
+            refreshTunnels();
+    });
+    connect(ui->clearButton, &QPushButton::clicked, this, [this] {
+        BackgammonDebug::clearEvents();
+        ui->trafficTree->clear();
+        m_in = m_out = m_problems = 0;
+        refreshSummary();
+    });
+    connect(ui->copyButton, &QPushButton::clicked, this, &BackgammonTrafficDialog::copyAll);
+    connect(ui->filterEdit, &QLineEdit::textChanged, this, &BackgammonTrafficDialog::applyFilterAll);
+    connect(ui->problemsCheck, &QCheckBox::toggled, this, &BackgammonTrafficDialog::applyFilterAll);
+    connect(ui->areaCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &BackgammonTrafficDialog::applyFilterAll);
+    refreshSummary();
 }
 
 BackgammonTrafficDialog::~BackgammonTrafficDialog()
@@ -64,109 +207,206 @@ BackgammonTrafficDialog::~BackgammonTrafficDialog()
     delete ui;
 }
 
-// Refreshed only while shown: a hidden viewer costs nothing.
+// The timers run only while the window is shown: a hidden window costs nothing.
 void BackgammonTrafficDialog::showEvent(QShowEvent *event)
 {
     QDialog::showEvent(event);
-    refresh();
-    m_timer->start(RefreshMs);
+    pollEvents();
+    m_poll.start();
+    m_refresh.start();
 }
 
 void BackgammonTrafficDialog::hideEvent(QHideEvent *event)
 {
-    m_timer->stop();
+    m_poll.stop();
+    m_refresh.stop();
     QDialog::hideEvent(event);
 }
 
-void BackgammonTrafficDialog::refresh()
+QString BackgammonTrafficDialog::peerText(const QString &hexId)
+{
+    if (hexId.isEmpty())
+        return QString();
+    const auto cached = m_names.constFind(hexId);
+    if (cached != m_names.constEnd())
+        return cached.value();
+    const RsGxsId id(hexId.toStdString());
+    RsIdentityDetails details;
+    if (id.isNull() || !rsIdentity || !rsIdentity->getIdDetails(id, details) || details.mNickname.empty())
+        return shortId(hexId);   // not known yet: asked again next time
+    const QString text = QStringLiteral("%1 (%2)").arg(QString::fromUtf8(details.mNickname.c_str()), shortId(hexId));
+    m_names.insert(hexId, text);
+    return text;
+}
+
+QString BackgammonTrafficDialog::peerText(const RsGxsId &id)
+{
+    return id.isNull() ? QString() : peerText(QString::fromStdString(id.toStdString()));
+}
+
+void BackgammonTrafficDialog::pollEvents()
+{
+    const std::vector<BackgammonDebug::Event> events = BackgammonDebug::eventsSince(m_lastEventId);
+    if (events.empty())
+        return;
+    QScrollBar *bar = ui->trafficTree->verticalScrollBar();
+    const bool atEnd = bar->value() == bar->maximum();
+    ui->trafficTree->setUpdatesEnabled(false);
+    for (const BackgammonDebug::Event &event : events)
+        addEvent(event);
+    m_lastEventId = events.back().id;
+    ui->trafficTree->setUpdatesEnabled(true);
+    if (atEnd)
+        ui->trafficTree->scrollToBottom();
+    refreshSummary();
+}
+
+void BackgammonTrafficDialog::addEvent(const BackgammonDebug::Event &event)
+{
+    const QString text = QString::fromStdString(event.text);
+    ParsedLine line = parseLine(text);
+    // Status lines come from RetroShare's thread without the peer: the
+    // tunnel tells who it is.
+    if (line.peer.isEmpty() && !line.tunnel.isEmpty())
+        line.peer = m_tunnelPeers.value(line.tunnel);
+
+    auto *item = new QTreeWidgetItem;
+    item->setText(ColTime, QDateTime::fromMSecsSinceEpoch(event.msecs).toString(QStringLiteral("HH:mm:ss.zzz")));
+    item->setText(ColWhat, kindText(line.kind));
+    item->setText(ColArea, event.category == BackgammonDebug::Tunnel ? tr("tunnel") : tr("game"));
+    item->setText(ColPeer, peerText(line.peer));
+    item->setToolTip(ColPeer, line.peer);
+    item->setText(ColTunnel, shortId(line.tunnel));
+    item->setToolTip(ColTunnel, line.tunnel);
+    item->setText(ColMessage, line.message);
+    item->setText(ColBytes, line.bytes > 0 ? QString::number(line.bytes) : QString());
+    item->setTextAlignment(ColBytes, Qt::AlignRight | Qt::AlignVCenter);
+    item->setText(ColNote, line.note);
+    item->setToolTip(ColNote, text);   // the whole line, as in the log file
+    item->setData(0, ProblemRole, line.problem);
+    item->setData(0, AreaRole, event.category);
+
+    QColor colour;
+    if (line.problem)
+        colour = ProblemColour;
+    else if (line.kind == In)
+        colour = InColour;
+    else if (line.kind == Out)
+        colour = OutColour;
+    else if (line.kind == Status)
+        colour = StatusColour;
+    if (colour.isValid())
+        for (int column = 0; column <= ColNote; ++column)
+            item->setForeground(column, colour);
+
+    if (line.kind == In)
+        ++m_in;
+    else if (line.kind == Out)
+        ++m_out;
+    if (line.problem)
+        ++m_problems;
+
+    ui->trafficTree->addTopLevelItem(item);
+    applyFilter(item);
+    while (ui->trafficTree->topLevelItemCount() > MaxRows)
+        delete ui->trafficTree->takeTopLevelItem(0);
+}
+
+void BackgammonTrafficDialog::applyFilter(QTreeWidgetItem *item) const
+{
+    const QString filter = ui->filterEdit->text().trimmed();
+    const int area = ui->areaCombo->currentData().toInt();
+    bool show = !ui->problemsCheck->isChecked() || item->data(0, ProblemRole).toBool();
+    if (show && area >= 0)
+        show = item->data(0, AreaRole).toInt() == area;
+    if (show && !filter.isEmpty()) {
+        show = false;
+        for (int column = 0; column <= ColNote && !show; ++column)
+            show = item->text(column).contains(filter, Qt::CaseInsensitive)
+                   || item->toolTip(column).contains(filter, Qt::CaseInsensitive);
+    }
+    item->setHidden(!show);
+}
+
+void BackgammonTrafficDialog::applyFilterAll()
+{
+    for (int row = 0; row < ui->trafficTree->topLevelItemCount(); ++row)
+        applyFilter(ui->trafficTree->topLevelItem(row));
+}
+
+void BackgammonTrafficDialog::refreshSummary()
+{
+    ui->summaryLabel->setText(tr("%1 packets in, %2 out, %3 problems").arg(m_in).arg(m_out).arg(m_problems));
+}
+
+void BackgammonTrafficDialog::refreshTunnels()
 {
     std::vector<BackgammonService::TunnelTraffic> tunnels;
     const bool available = BackgammonService::instance().tunnelTraffic(tunnels);
 
-    QTreeWidget *tree = ui->trafficTree;
-    QSet<QString> selected;
-    for (const QTreeWidgetItem *item : tree->selectedItems())
-        selected.insert(item->text(ColumnTunnel));
+    QTreeWidget *tree = ui->tunnelsTree;
     const int scroll = tree->verticalScrollBar()->value();
     tree->setUpdatesEnabled(false);
     tree->clear();
-
     for (const auto &tunnel : tunnels) {
         const auto &info = tunnel.info;
-        QString status;
-        switch (info.tunnel_status) {
-        case RsGxsTunnelService::RS_GXS_TUNNEL_STATUS_UNKNOWN:         status = tr("Unknown"); break;
-        case RsGxsTunnelService::RS_GXS_TUNNEL_STATUS_TUNNEL_DN:       status = tr("Down / connecting"); break;
-        case RsGxsTunnelService::RS_GXS_TUNNEL_STATUS_CAN_TALK:        status = tr("Ready"); break;
-        case RsGxsTunnelService::RS_GXS_TUNNEL_STATUS_REMOTELY_CLOSED: status = tr("Remotely closed"); break;
-        default: status = tr("Unknown (%1)").arg(info.tunnel_status); break;
-        }
+        const QString tunnelId = hexId(info.tunnel_id);
+        const QString peerId = QString::fromStdString(info.destination_gxs_id.toStdString());
+        m_tunnelPeers.insert(tunnelId, peerId);
 
         auto *item = new QTreeWidgetItem(tree);
-        item->setText(ColumnTunnel, QString::fromStdString(info.tunnel_id.toStdString()));
-        item->setText(ColumnStatus, status);
-        item->setText(ColumnUse, tunnel.match);
-        item->setText(ColumnSent, misc::friendlyUnit(float(info.total_size_sent)));
-        item->setText(ColumnReceived, misc::friendlyUnit(float(info.total_size_received)));
-        item->setText(ColumnPacketsSent, QString::number(tunnel.packetsSent));
-        item->setText(ColumnPacketsReceived, QString::number(tunnel.packetsReceived));
-        item->setText(ColumnPending, QString::number(info.pending_data_packets));
-        item->setText(ColumnSide, info.is_client_side ? tr("Initiator") : tr("Receiver"));
-
-        // Identities: name and avatar when known, the id otherwise.
-        for (const int column : { int(ColumnLocal), int(ColumnRemote) }) {
-            const RsGxsId &id = column == ColumnLocal ? info.source_gxs_id : info.destination_gxs_id;
-            const QString idText = QString::fromStdString(id.toStdString());
-            QString name, comment;
-            QIcon avatar;
-            const bool known = GxsIdTreeItemDelegate::computeNameIconAndComment(id, name, avatar, comment);
-            item->setText(column, known && !name.isEmpty() ? name : idText);
-            if (avatar.isNull())
-                avatar = QIcon(GxsIdDetails::makeDefaultIcon(id, GxsIdDetails::SMALL));
-            item->setIcon(column, avatar);
-            item->setData(column, Qt::UserRole, idText);
-            item->setToolTip(column, idText);
-        }
-        for (int column = 0; column < ColumnCount; ++column) {
-            if (item->toolTip(column).isEmpty())
-                item->setToolTip(column, item->text(column));
-            if (column >= ColumnSent && column <= ColumnPending)
-                item->setTextAlignment(column, Qt::AlignRight | Qt::AlignVCenter);
-        }
-        item->setToolTip(ColumnSent, tr("%1 bytes").arg(info.total_size_sent));
-        item->setToolTip(ColumnReceived, tr("%1 bytes").arg(info.total_size_received));
-        item->setSelected(selected.contains(item->text(ColumnTunnel)));
+        item->setText(TunTunnel, shortId(tunnelId));
+        item->setToolTip(TunTunnel, tunnelId);
+        item->setText(TunPeer, peerText(info.destination_gxs_id));
+        item->setToolTip(TunPeer, peerId);
+        item->setText(TunOwn, peerText(info.source_gxs_id));
+        item->setToolTip(TunOwn, QString::fromStdString(info.source_gxs_id.toStdString()));
+        item->setText(TunSide, info.is_client_side ? tr("we opened it") : tr("opened by the peer"));
+        item->setText(TunStatus, statusText(info.tunnel_status));
+        item->setText(TunUse, tunnel.match);
+        item->setText(TunPending, QString::number(info.pending_data_packets));
+        item->setText(TunBytesOut, misc::friendlyUnit(float(info.total_size_sent)));
+        item->setToolTip(TunBytesOut, tr("%1 bytes").arg(info.total_size_sent));
+        item->setText(TunBytesIn, misc::friendlyUnit(float(info.total_size_received)));
+        item->setToolTip(TunBytesIn, tr("%1 bytes").arg(info.total_size_received));
+        item->setText(TunPacketsOut, QString::number(tunnel.packetsSent));
+        item->setText(TunPacketsIn, QString::number(tunnel.packetsReceived));
+        for (int column = TunPending; column < TunColumnCount; ++column)
+            item->setTextAlignment(column, Qt::AlignRight | Qt::AlignVCenter);
+        const bool problem = info.tunnel_status != RsGxsTunnelService::RS_GXS_TUNNEL_STATUS_CAN_TALK
+                             || info.pending_data_packets > 0;
+        if (problem)
+            for (int column = 0; column < TunColumnCount; ++column)
+                item->setForeground(column, ProblemColour);
     }
-
+    if (tunnels.empty()) {
+        auto *item = new QTreeWidgetItem(tree);
+        item->setText(TunTunnel, available ? tr("No Backgammon tunnels right now. Invite someone or accept an invitation.")
+                                           : tr("The tunnel service is not available."));
+        item->setFirstColumnSpanned(true);
+    }
+    for (int column = 0; column < TunUse; ++column)
+        tree->resizeColumnToContents(column);
     tree->verticalScrollBar()->setValue(scroll);
     tree->setUpdatesEnabled(true);
-
-    if (!available)
-        ui->statusLabel->setText(tr("The tunnel service is not available."));
-    else if (tunnels.empty())
-        ui->statusLabel->setText(tr("No Backgammon tunnels right now. Invite someone or accept an invitation."));
-    ui->statusLabel->setVisible(!available || tunnels.empty());
 }
 
-void BackgammonTrafficDialog::copyTable()
+void BackgammonTrafficDialog::copyAll()
 {
-    QTreeWidget *tree = ui->trafficTree;
-    QStringList lines { windowTitle() };
-    QStringList cells;
-    for (int column = 0; column < tree->columnCount(); ++column)
-        cells << tree->headerItem()->text(column);
-    lines << cells.join('\t');
-    for (int row = 0; row < tree->topLevelItemCount(); ++row) {
-        const QTreeWidgetItem *item = tree->topLevelItem(row);
-        cells.clear();
-        for (int column = 0; column < tree->columnCount(); ++column) {
-            QString text = item->text(column);
-            const QString id = item->data(column, Qt::UserRole).toString();
-            if (!id.isEmpty() && id != text)
-                text += QStringLiteral(" (%1)").arg(id);
-            cells << text;
-        }
-        lines << cells.join('\t');
+    QStringList lines;
+    for (int row = 0; row < ui->trafficTree->topLevelItemCount(); ++row) {
+        const QTreeWidgetItem *item = ui->trafficTree->topLevelItem(row);
+        if (item->isHidden())
+            continue;
+        QStringList columns;
+        for (int column = 0; column <= ColNote; ++column)
+            columns << item->text(column);
+        // Full ids, so the lines can be matched with the log files.
+        if (!item->toolTip(ColPeer).isEmpty())
+            columns[ColPeer] += QStringLiteral(" [%1]").arg(item->toolTip(ColPeer));
+        if (!item->toolTip(ColTunnel).isEmpty())
+            columns[ColTunnel] = item->toolTip(ColTunnel);
+        lines << columns.join(QLatin1Char('\t'));
     }
-    QApplication::clipboard()->setText(lines.join('\n'));
+    QApplication::clipboard()->setText(lines.join(QLatin1Char('\n')));
 }

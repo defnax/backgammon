@@ -163,6 +163,16 @@ bool BackgammonService::allowedPeer(const RsGxsTunnelService::GxsTunnelInfo &inf
     return true;
 }
 
+// " to=<gxs id>" (key given) for log lines, when the tunnel has a match.
+// GUI thread only (reads the sessions).
+std::string BackgammonService::peerField(const RsGxsTunnelId &id, const char *key) const
+{
+    const auto it = m_sessions.find(id);
+    if (it == m_sessions.end() || !it->second.window)
+        return std::string();
+    return std::string(" ") + key + "=" + it->second.window->peerId().toStdString();
+}
+
 bool BackgammonService::send(const RsGxsTunnelId &id, const QByteArray &token, char op,
                              const QJsonObject &body)
 {
@@ -175,8 +185,9 @@ bool BackgammonService::send(const RsGxsTunnelId &id, const QByteArray &token, c
                                     static_cast<uint32_t>(packet.size()));
     if (ok)
         ++m_packets[id].sent;
-    BG_TLOG("send tunnel=" << id << " op=" << op << "(" << BackgammonDebug::opName(op) << ") "
-            << packet.size() << " bytes match=" << shortToken(token) << (ok ? "" : " FAILED"));
+    // Format of the debug window (see BackgammonDebug.h).
+    BG_TLOG("SEND tunnel=" << id << peerField(id, "to") << " type=" << BackgammonDebug::opName(op)
+            << " bytes=" << packet.size() << " ok=" << (ok ? 1 : 0) << " match=" << shortToken(token));
     BG_GAMELOG("sent " << BackgammonDebug::opName(op) << " match=" << shortToken(token) << " "
                << jsonText(body) << (ok ? "" : " (could not be sent)"));
     return ok;
@@ -208,7 +219,7 @@ void BackgammonService::notifyTunnelStatus(const RsGxsTunnelId &id, uint32_t sta
 {
     if (m_stopped)
         return;
-    BG_TLOG("status tunnel=" << id << " " << BackgammonDebug::statusName(status));
+    BG_TLOG("STATUS tunnel=" << id << " " << BackgammonDebug::statusName(status));
     QMetaObject::invokeMethod(this, [this, id, status] { handleStatus(id, status); },
                               Qt::QueuedConnection);
 }
@@ -222,7 +233,7 @@ void BackgammonService::receiveData(const RsGxsTunnelId &id, unsigned char *data
     std::free(data);
 
     if (packet.isEmpty()) {
-        BG_TLOG("receive tunnel=" << id << " " << size << " bytes: ignored (size out of range)");
+        BG_TLOG("RECV tunnel=" << id << " bytes=" << size << " DROPPED: size out of range");
         return;
     }
     if (m_stopped)
@@ -269,8 +280,8 @@ void BackgammonService::reconnect(const RsGxsTunnelId &id)
     if (window->phase() == BackgammonGameWindow::Ended || window->linkDown())
         return;
     window->setLinkDown(true);
-    BG_TLOG("tunnel=" << id << " lost during match " << shortToken(it->second.token)
-            << ": asking for it every " << ReconnectRetryMs / 1000 << " s");
+    BG_TLOG("LINKDOWN tunnel=" << id << peerField(id, "peer") << " match=" << shortToken(it->second.token)
+            << " asking for the tunnel every " << ReconnectRetryMs / 1000 << " s");
 
     const QByteArray token = it->second.token;
     const RsGxsId peer = window->peerId(), local = window->localId();
@@ -288,8 +299,8 @@ void BackgammonService::reconnect(const RsGxsTunnelId &id)
         RsGxsTunnelId again;
         uint32_t code = 0;
         const bool requested = m_net && m_net->requestSecuredTunnel(peer, local, again, ServiceId, code);
-        BG_TLOG("reconnect tunnel=" << id << (requested ? ": requested" : ": request FAILED, error ") 
-                << (requested ? std::string() : std::to_string(code)));
+        BG_TLOG("RECONNECT tunnel=" << id << " peer=" << peer
+                << (requested ? " requested" : " request FAILED error=" + std::to_string(code)));
         if (requested)
             sendState(id, 'P');
     };
@@ -299,7 +310,8 @@ void BackgammonService::reconnect(const RsGxsTunnelId &id)
 
     QTimer::singleShot(LinkGraceMs, window, [guard, id] {
         if (guard && guard->linkDown()) {
-            BG_TLOG("tunnel=" << id << " did not come back within " << LinkGraceMs / 1000 << " s: match ended");
+            BG_TLOG("GIVEUP tunnel=" << id << " did not come back within " << LinkGraceMs / 1000
+                    << " s: match ended");
             guard->finish(BackgammonGameWindow::tr("Connection to your opponent was lost"));
         }
     });
@@ -335,7 +347,7 @@ void BackgammonService::handlePacket(const RsGxsTunnelId &id, const QByteArray &
     if (m_stopped)
         return;
     if (!packet.startsWith(Magic)) {
-        BG_TLOG("receive tunnel=" << id << " " << packet.size() << " bytes: not a Backgammon packet, ignored");
+        BG_TLOG("RECV tunnel=" << id << " bytes=" << packet.size() << " DROPPED: not a Backgammon packet");
         return;
     }
 
@@ -344,8 +356,8 @@ void BackgammonService::handlePacket(const RsGxsTunnelId &id, const QByteArray &
     const QJsonDocument document = QJsonDocument::fromJson(packet.mid(HeaderSize));
     const QJsonObject body = document.isObject() ? document.object() : QJsonObject();
     ++m_packets[id].received;
-    BG_TLOG("receive tunnel=" << id << " op=" << op << "(" << BackgammonDebug::opName(op) << ") "
-            << packet.size() << " bytes match=" << shortToken(token));
+    BG_TLOG("RECV tunnel=" << id << peerField(id, "from") << " type=" << BackgammonDebug::opName(op)
+            << " bytes=" << packet.size() << " match=" << shortToken(token));
 
     auto it = m_sessions.find(id);
     if (it == m_sessions.end() || it->second.token != token) {
@@ -496,8 +508,8 @@ bool BackgammonService::invite(const RsGxsId &peer, const RsGxsId &local, bg::Va
     RsGxsTunnelId id;
     uint32_t code = 0;
     const bool requested = m_net->requestSecuredTunnel(peer, local, id, ServiceId, code);
-    BG_TLOG("request tunnel to " << peer << " from " << local << ": "
-            << (requested ? "ok tunnel=" : "FAILED error=") << (requested ? id.toStdString() : std::to_string(code)));
+    BG_TLOG("REQUEST" << (requested ? " tunnel=" + id.toStdString() : std::string()) << " peer=" << peer
+            << " own=" << local << (requested ? " ok=1" : " FAILED error=" + std::to_string(code)));
     if (!requested) {
         if (error)
             *error = tr("Could not open a tunnel to this identity (error %1).").arg(code);
@@ -870,7 +882,7 @@ void BackgammonService::releaseWhenFlushed(const RsGxsTunnelId &id, const QByteA
     if (!m_net->getTunnelInfo(id, info)) {
         m_idle.erase(it);
         m_packets.erase(id);
-        BG_TLOG("tunnel=" << id << " already gone, nothing to close");
+        BG_TLOG("CLOSE tunnel=" << id << " already gone, nothing to close");
         return;
     }
     if (info.pending_data_packets && retries > 0) {
@@ -880,7 +892,7 @@ void BackgammonService::releaseWhenFlushed(const RsGxsTunnelId &id, const QByteA
     m_idle.erase(it);
     m_packets.erase(id);
     const bool closed = m_net->closeExistingTunnel(id, ServiceId);
-    BG_TLOG("close tunnel=" << id << (closed ? " ok" : " (not ours or already closed)")
+    BG_TLOG("CLOSE tunnel=" << id << (closed ? " ok=1" : " not ours or already closed")
             << (info.pending_data_packets ? ", packets still unacknowledged" : ""));
 }
 

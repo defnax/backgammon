@@ -371,10 +371,10 @@
             <item>
              <widget class="QPushButton" name="trafficButton">
               <property name="text">
-               <string>View traffic…</string>
+               <string>Debug window…</string>
               </property>
               <property name="toolTip">
-               <string>Show the tunnels of your Backgammon matches with their traffic. Works without logging.</string>
+               <string>Every packet, tunnel event and game event (also from before the window was opened), and the tunnels of your matches. Works without logging.</string>
               </property>
              </widget>
             </item>

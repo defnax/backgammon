@@ -7,125 +7,263 @@
     <x>0</x>
     <y>0</y>
     <width>1150</width>
-    <height>420</height>
+    <height>560</height>
    </rect>
   </property>
   <property name="windowTitle">
-   <string>Backgammon — Tunnel traffic</string>
+   <string>Backgammon – Debug</string>
   </property>
   <layout class="QVBoxLayout" name="mainLayout">
    <item>
-    <widget class="QLabel" name="noteLabel">
-     <property name="text">
-      <string>Live GXS tunnels of your Backgammon matches, updated every 2 seconds. Sent and Received are RetroShare's byte totals and include tunnel management and any other services sharing the tunnel. Packets sent and received count Backgammon packets only. Closed tunnels disappear. Logging is not required.</string>
+    <widget class="QTabWidget" name="tabs">
+     <property name="currentIndex">
+      <number>0</number>
      </property>
-     <property name="wordWrap">
-      <bool>true</bool>
-     </property>
+     <widget class="QWidget" name="trafficTab">
+      <attribute name="title">
+       <string>Traffic</string>
+      </attribute>
+      <layout class="QVBoxLayout" name="trafficLayout">
+       <item>
+        <layout class="QHBoxLayout" name="toolbarLayout">
+          <item>
+           <widget class="QLineEdit" name="filterEdit">
+            <property name="placeholderText">
+             <string>Filter: name, tunnel, message, note…</string>
+            </property>
+            <property name="clearButtonEnabled">
+             <bool>true</bool>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QComboBox" name="areaCombo">
+            <property name="toolTip">
+             <string>Show only tunnel or only game lines</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QCheckBox" name="problemsCheck">
+            <property name="text">
+             <string>Only problems</string>
+            </property>
+            <property name="toolTip">
+             <string>Failed sends, dropped packets, tunnels going down or lost, refused invitations</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QCheckBox" name="pauseCheck">
+            <property name="text">
+             <string>Pause</string>
+            </property>
+            <property name="toolTip">
+             <string>Stop adding new lines; they are added when you uncheck it</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <spacer name="toolbarSpacer">
+            <property name="orientation">
+             <enum>Qt::Orientation::Horizontal</enum>
+            </property>
+            <property name="sizeHint" stdset="0">
+             <size>
+              <width>20</width>
+              <height>10</height>
+             </size>
+            </property>
+           </spacer>
+          </item>
+          <item>
+           <widget class="QPushButton" name="copyButton">
+            <property name="text">
+             <string>Copy all</string>
+            </property>
+            <property name="toolTip">
+             <string>Copy the shown lines, e.g. to send them to a developer</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QPushButton" name="clearButton">
+            <property name="text">
+             <string>Clear</string>
+            </property>
+            <property name="toolTip">
+             <string>Forget all lines kept so far</string>
+            </property>
+           </widget>
+          </item>
+        </layout>
+       </item>
+       <item>
+        <widget class="QTreeWidget" name="trafficTree">
+         <property name="alternatingRowColors">
+          <bool>true</bool>
+         </property>
+         <property name="selectionMode">
+          <enum>QAbstractItemView::SelectionMode::ExtendedSelection</enum>
+         </property>
+         <property name="rootIsDecorated">
+          <bool>false</bool>
+         </property>
+         <property name="uniformRowHeights">
+          <bool>true</bool>
+         </property>
+         <column>
+          <property name="text">
+           <string>Time</string>
+          </property>
+         </column>
+         <column>
+          <property name="text">
+           <string>What</string>
+          </property>
+         </column>
+         <column>
+          <property name="text">
+           <string>Area</string>
+          </property>
+         </column>
+         <column>
+          <property name="text">
+           <string>Peer</string>
+          </property>
+         </column>
+         <column>
+          <property name="text">
+           <string>Tunnel</string>
+          </property>
+         </column>
+         <column>
+          <property name="text">
+           <string>Message</string>
+          </property>
+         </column>
+         <column>
+          <property name="text">
+           <string>Bytes</string>
+          </property>
+         </column>
+         <column>
+          <property name="text">
+           <string>Note</string>
+          </property>
+         </column>
+        </widget>
+       </item>
+      </layout>
+     </widget>
+     <widget class="QWidget" name="tunnelsTab">
+      <attribute name="title">
+       <string>Tunnels</string>
+      </attribute>
+      <layout class="QVBoxLayout" name="tunnelsLayout">
+       <item>
+        <widget class="QLabel" name="tunnelsHelp">
+         <property name="text">
+          <string>GXS tunnels of your Backgammon matches, refreshed every second. &quot;Pending&quot; packets were sent but not acknowledged by the other side yet. Bytes include tunnel management and other services sharing the tunnel; packets count Backgammon packets only. Rows in red: the tunnel cannot talk or has packets waiting.</string>
+         </property>
+         <property name="wordWrap">
+          <bool>true</bool>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QTreeWidget" name="tunnelsTree">
+         <property name="alternatingRowColors">
+          <bool>true</bool>
+         </property>
+         <property name="selectionMode">
+          <enum>QAbstractItemView::SelectionMode::ExtendedSelection</enum>
+         </property>
+         <property name="rootIsDecorated">
+          <bool>false</bool>
+         </property>
+         <property name="uniformRowHeights">
+          <bool>true</bool>
+         </property>
+         <column>
+          <property name="text">
+           <string>Tunnel</string>
+          </property>
+         </column>
+         <column>
+          <property name="text">
+           <string>Peer</string>
+          </property>
+         </column>
+         <column>
+          <property name="text">
+           <string>Own identity</string>
+          </property>
+         </column>
+         <column>
+          <property name="text">
+           <string>Side</string>
+          </property>
+         </column>
+         <column>
+          <property name="text">
+           <string>Status</string>
+          </property>
+         </column>
+         <column>
+          <property name="text">
+           <string>Used for</string>
+          </property>
+         </column>
+         <column>
+          <property name="text">
+           <string>Pending</string>
+          </property>
+         </column>
+         <column>
+          <property name="text">
+           <string>Bytes out</string>
+          </property>
+         </column>
+         <column>
+          <property name="text">
+           <string>Bytes in</string>
+          </property>
+         </column>
+         <column>
+          <property name="text">
+           <string>Packets out</string>
+          </property>
+         </column>
+         <column>
+          <property name="text">
+           <string>Packets in</string>
+          </property>
+         </column>
+        </widget>
+       </item>
+      </layout>
+     </widget>
     </widget>
    </item>
    <item>
-    <widget class="QLabel" name="statusLabel">
-     <property name="text">
-      <string notr="true"/>
-     </property>
-    </widget>
-   </item>
-   <item>
-    <widget class="QTreeWidget" name="trafficTree">
-     <property name="alternatingRowColors">
-      <bool>true</bool>
-     </property>
-     <property name="selectionMode">
-      <enum>QAbstractItemView::SelectionMode::ExtendedSelection</enum>
-     </property>
-     <property name="iconSize">
-      <size>
-       <width>24</width>
-       <height>24</height>
-      </size>
-     </property>
-     <property name="rootIsDecorated">
-      <bool>false</bool>
-     </property>
-     <property name="uniformRowHeights">
-      <bool>true</bool>
-     </property>
-       <column>
-        <property name="text">
-         <string>Tunnel ID</string>
-        </property>
-       </column>
-       <column>
-        <property name="text">
-         <string>Local identity</string>
-        </property>
-       </column>
-       <column>
-        <property name="text">
-         <string>Remote identity</string>
-        </property>
-       </column>
-       <column>
-        <property name="text">
-         <string>Status</string>
-        </property>
-       </column>
-       <column>
-        <property name="text">
-         <string>Used for</string>
-        </property>
-       </column>
-       <column>
-        <property name="text">
-         <string>Sent</string>
-        </property>
-       </column>
-       <column>
-        <property name="text">
-         <string>Received</string>
-        </property>
-       </column>
-       <column>
-        <property name="text">
-         <string>Packets sent</string>
-        </property>
-       </column>
-       <column>
-        <property name="text">
-         <string>Packets received</string>
-        </property>
-       </column>
-       <column>
-        <property name="text">
-         <string>Unacknowledged</string>
-        </property>
-       </column>
-       <column>
-        <property name="text">
-         <string>Side</string>
-        </property>
-       </column>
-    </widget>
-   </item>
-   <item>
-    <layout class="QHBoxLayout" name="buttonsLayout">
+    <layout class="QHBoxLayout" name="bottomLayout">
      <item>
-      <widget class="QPushButton" name="copyButton">
+      <widget class="QLabel" name="summaryLabel">
        <property name="text">
-        <string>Copy table</string>
+        <string notr="true">0 packets in, 0 out, 0 problems</string>
        </property>
       </widget>
      </item>
      <item>
-      <spacer name="buttonsSpacer">
+      <spacer name="bottomSpacer">
        <property name="orientation">
         <enum>Qt::Orientation::Horizontal</enum>
        </property>
        <property name="sizeHint" stdset="0">
         <size>
-         <width>40</width>
-         <height>20</height>
+         <width>20</width>
+         <height>10</height>
         </size>
        </property>
       </spacer>
@@ -142,5 +280,12 @@
   </layout>
  </widget>
  <resources/>
- <connections/>
+ <connections>
+  <connection>
+   <sender>closeButton</sender>
+   <signal>clicked()</signal>
+   <receiver>BackgammonTrafficDialog</receiver>
+   <slot>close()</slot>
+  </connection>
+ </connections>
 </ui>

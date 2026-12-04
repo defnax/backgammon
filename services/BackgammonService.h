@@ -33,6 +33,7 @@
 
 #include <atomic>
 #include <map>
+#include <string>
 #include <vector>
 
 #include "gui/BackgammonGameWindow.h"
@@ -142,6 +143,7 @@ private:
     void retire(const RsGxsTunnelId &id);
     void releaseWhenFlushed(const RsGxsTunnelId &id, const QByteArray &token, int retries);
     bool allowedPeer(const RsGxsTunnelService::GxsTunnelInfo &info) const;
+    std::string peerField(const RsGxsTunnelId &id, const char *key) const;
 
     static QByteArray randomNonce();
     static QByteArray diceSeed(const QByteArray &inviterNonce, const QByteArray &inviteeNonce);

@@ -37,8 +37,18 @@
 // Every line is also written to stderr with a timestamp and a
 // [Backgammon/<category>] tag. Log files are rotated to "<name>.1" at 5 MB.
 //
-// A disabled category costs one atomic load per log call and builds no
-// strings. Safe to use from any thread.
+// Every line is also kept in memory (the last 5000) for the Traffic tab of
+// the debug window (Backgammon settings -> Debug -> "Debug window…"), whether
+// or not the log files are on: the window also shows what happened before it
+// was opened. Tunnel lines use a fixed format the window
+// splits into columns:
+//   SEND tunnel=<id> to=<gxs id> type=<op> bytes=<n> ok=1 match=<token>
+//   RECV tunnel=<id> from=<gxs id> type=<op> bytes=<n> match=<token>
+//   STATUS tunnel=<id> CAN_TALK
+//
+// A log line is a few hundred bytes at most and only written for tunnel and
+// game events (a handful per move), so keeping them costs next to nothing.
+// Safe to use from any thread.
 
 #include <atomic>
 #include <chrono>
@@ -46,11 +56,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
+#include <deque>
 #include <fstream>
 #include <iostream>
 #include <mutex>
 #include <sstream>
 #include <string>
+#include <vector>
 
 namespace BackgammonDebug
 {
@@ -178,6 +190,85 @@ inline const char *statusName(uint32_t status)
     }
 }
 
+// --- In-memory copy for the debug window (Traffic tab) -------------------
+
+constexpr size_t MaxEvents = 5000;   // the last lines are kept
+
+struct Event
+{
+    uint64_t id = 0;       // increasing, see eventsSince()
+    int64_t msecs = 0;     // since the epoch
+    int category = Tunnel;
+    std::string text;      // the log line without timestamp and tag
+};
+
+inline std::mutex &eventMutex()
+{
+    static std::mutex mutex;
+    return mutex;
+}
+
+inline std::deque<Event> &eventBuffer()
+{
+    static std::deque<Event> events;
+    return events;
+}
+
+inline uint64_t &lastEventId()
+{
+    static uint64_t id = 0;
+    return id;
+}
+
+// On by default; a switch in case the copy ever costs too much.
+inline std::atomic<bool> &captureFlag()
+{
+    static std::atomic<bool> on { true };
+    return on;
+}
+
+inline bool capturing()
+{
+    return captureFlag().load(std::memory_order_relaxed);
+}
+
+inline void setCapturing(bool on)
+{
+    captureFlag().store(on, std::memory_order_relaxed);
+}
+
+inline void record(int category, const std::string &message)
+{
+    Event event;
+    event.msecs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                      std::chrono::system_clock::now().time_since_epoch()).count();
+    event.category = category;
+    event.text = message;
+    std::lock_guard<std::mutex> lock(eventMutex());
+    event.id = ++lastEventId();
+    std::deque<Event> &events = eventBuffer();
+    events.push_back(std::move(event));
+    while (events.size() > MaxEvents)
+        events.pop_front();
+}
+
+// Lines recorded after the one with id `after` (0: all kept lines).
+inline std::vector<Event> eventsSince(uint64_t after)
+{
+    std::lock_guard<std::mutex> lock(eventMutex());
+    std::vector<Event> out;
+    for (const Event &event : eventBuffer())
+        if (event.id > after)
+            out.push_back(event);
+    return out;
+}
+
+inline void clearEvents()
+{
+    std::lock_guard<std::mutex> lock(eventMutex());
+    eventBuffer().clear();
+}
+
 // Name of a packet op (see the protocol in BackgammonService.h).
 inline const char *opName(char op)
 {
@@ -201,12 +292,18 @@ inline const char *opName(char op)
 
 } // namespace BackgammonDebug
 
+// Log file when enabled, and the in-memory copy for the debug window.
 #define BG_DLOG(category, expr) \
     do { \
-        if (BackgammonDebug::enabled(category)) { \
+        const bool bg_log_file = BackgammonDebug::enabled(category); \
+        const bool bg_log_window = BackgammonDebug::capturing(); \
+        if (bg_log_file || bg_log_window) { \
             std::ostringstream bg_log_stream; \
             bg_log_stream << expr; \
-            BackgammonDebug::write(category, bg_log_stream.str()); \
+            if (bg_log_window) \
+                BackgammonDebug::record(category, bg_log_stream.str()); \
+            if (bg_log_file) \
+                BackgammonDebug::write(category, bg_log_stream.str()); \
         } \
     } while (0)
 

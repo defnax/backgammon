@@ -121,10 +121,22 @@ Backgammon settings → Debug:
 * **Log game activity** writes `backgammon_activity.log`: invitations sent,
   received and refused (with the reason), match start and end, and every
   game packet with its content.
-* **View traffic…** shows the tunnels of your matches, refreshed every
-  2 seconds: identities, status, what the tunnel is used for, RetroShare's
-  byte totals, Backgammon's own packet counts, unacknowledged packets.
-  It works without logging.
+* **Debug window…** works without logging and also shows what happened
+  before it was opened (the last 5000 lines are kept in memory):
+  * *Traffic*: every packet in and out, tunnel requests, status changes,
+    reconnections, closed tunnels and game events, one per row with time,
+    peer (name and id), tunnel, message, size and note; green in, blue out,
+    red problems (failed sends, dropped packets, tunnels down or lost,
+    refused invitations). Filter, area (tunnel or game), *Only problems*,
+    *Pause*, *Copy all*, *Clear*, and a count of packets and problems.
+  * *Tunnels*: the tunnels of your matches, refreshed every second: peer,
+    own identity, who opened it, status, what it is used for, unacknowledged
+    packets, bytes and Backgammon packets in and out; red when it cannot
+    talk or has packets waiting.
+
+  Tunnel lines use a fixed format, e.g.
+  `SEND tunnel=… to=… type=turn bytes=64 ok=1`, the same as Backgammon in
+  RetroChess.
 
 The log files are in the RetroShare account folder ("Open log folder") and
 are rotated at 5 MB. Every line also goes to the console. The environment
