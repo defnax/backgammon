@@ -25,6 +25,19 @@ UI_DIR = $$BACKGAMMON_GENERATED_DIR/ui
 QT += widgets multimedia
 CONFIG += qt uic qrc resources
 
+############################ Backgammon own version ##############################
+# Version numbers are in backgammon_version.h.in; the git commit is read here.
+BACKGAMMON_GIT_REV = 0000000
+exists($$PWD/.git/HEAD) {
+	BACKGAMMON_GIT_SHA = $$cat($$PWD/.git/HEAD)
+	contains(BACKGAMMON_GIT_SHA, "ref:"): BACKGAMMON_GIT_SHA = $$cat($$PWD/.git/$$last(BACKGAMMON_GIT_SHA))
+	!isEmpty(BACKGAMMON_GIT_SHA): BACKGAMMON_GIT_REV = $$str_member($$BACKGAMMON_GIT_SHA, 0, 6)
+	# re-run qmake on the next "make" after a commit, pull or checkout
+	QMAKE_INTERNAL_INCLUDED_FILES += $$PWD/.git/HEAD $$PWD/.git/logs/HEAD
+}
+QMAKE_SUBSTITUTES += backgammon_version.h.in
+INCLUDEPATH += $$OUT_PWD
+
 CONFIG += c++17
 
 DESTDIR = lib

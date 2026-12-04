@@ -15,3 +15,6 @@ build*/
 *.dll
 *.so
 *.exe
+
+# Generated from backgammon_version.h.in (in-source builds)
+backgammon_version.h

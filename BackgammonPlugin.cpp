@@ -31,6 +31,7 @@
 
 #include <retroshare/rsgxstunnel.h>
 #include <retroshare/rsversion.h>
+#include "backgammon_version.h"   // generated from backgammon_version.h.in
 
 #include <QIcon>
 #include <QMessageBox>
@@ -70,10 +71,13 @@ BackgammonPlugin::~BackgammonPlugin()
 
 void BackgammonPlugin::getPluginVersion(int &major, int &minor, int &build, int &svn_rev) const
 {
-    major = RS_MAJOR_VERSION;
-    minor = RS_MINOR_VERSION;
-    build = RS_MINI_VERSION;
-    svn_rev = abs(atoi(RS_EXTRA_VERSION));
+    // Backgammon's own version (backgammon_version.h.in); svn_rev is the first
+    // 7 hex digits of the git commit. RETROSHARE_PLUGIN_revision above stays
+    // the RetroShare one: it is the load compatibility check.
+    major = BACKGAMMON_VERSION_MAJOR;
+    minor = BACKGAMMON_VERSION_MINOR;
+    build = BACKGAMMON_VERSION_BUILD;
+    svn_rev = BACKGAMMON_GIT_REV_NUM;
 }
 
 void BackgammonPlugin::setPlugInHandler(RsPluginHandler *pgHandler)
@@ -143,7 +147,11 @@ QDialog *BackgammonPlugin::qt_about_page() const
         about->setWindowTitle(QObject::tr("Backgammon"));
         about->setText(QObject::tr(
             "<h3>RetroShare Backgammon plugin</h3>"
-            "<p>Play Backgammon and Long Nardy with your contacts over encrypted GXS tunnels.</p>"));
+            "<p>Play Backgammon and Long Nardy with your contacts over encrypted GXS tunnels.</p>")
+            + QObject::tr("<p>Version %1.%2.%3 (commit %4)</p>")
+              .arg(BACKGAMMON_VERSION_MAJOR).arg(BACKGAMMON_VERSION_MINOR)
+              .arg(BACKGAMMON_VERSION_BUILD)
+              .arg(BACKGAMMON_GIT_REV_NUM, 7, 16, QChar('0')));
         about->setStandardButtons(QMessageBox::Ok);
     }
     return about;

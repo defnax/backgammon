@@ -90,6 +90,24 @@ add_library(Backgammon MODULE
     ${BACKGAMMON_RESOURCES}
 )
 
+# --- Backgammon own version (numbers in backgammon_version.h.in) -------------
+set(BACKGAMMON_GIT_REV 0000000)
+find_package(Git QUIET)
+if(GIT_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.git/HEAD")
+    execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse --short=7 HEAD
+                    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+                    OUTPUT_VARIABLE BACKGAMMON_GIT_REV OUTPUT_STRIP_TRAILING_WHITESPACE)
+    # re-run CMake after a commit, pull or checkout
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+                 "${CMAKE_CURRENT_SOURCE_DIR}/.git/HEAD" "${CMAKE_CURRENT_SOURCE_DIR}/.git/logs/HEAD")
+endif()
+# The template uses qmake's $$BACKGAMMON_GIT_REV syntax
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/backgammon_version.h.in" BACKGAMMON_VERSION_H)
+string(REPLACE "$$BACKGAMMON_GIT_REV" "${BACKGAMMON_GIT_REV}" BACKGAMMON_VERSION_H "${BACKGAMMON_VERSION_H}")
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/backgammon_version.h.tmp" "${BACKGAMMON_VERSION_H}")
+configure_file("${CMAKE_CURRENT_BINARY_DIR}/backgammon_version.h.tmp"
+               "${CMAKE_CURRENT_BINARY_DIR}/backgammon_version.h" COPYONLY)
+
 set_target_properties(Backgammon PROPERTIES
     PREFIX "lib"
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins"
@@ -159,6 +177,7 @@ endif()
 
 target_include_directories(Backgammon PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_BINARY_DIR}   # generated backgammon_version.h
     ${RS_SUPERPROJECT_ROOT}/libretroshare/src
     ${RS_SUPERPROJECT_ROOT}/retroshare-gui/src
     ${RS_SUPERPROJECT_ROOT}/retroshare-gui/src/gui
